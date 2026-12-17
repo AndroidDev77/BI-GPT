@@ -135,15 +135,26 @@ function render() {
   if (status === 'stopped' && s.stopReason) statusText += ' — ' + s.stopReason;
   $('stStatus').textContent = statusText;
 
-  const phaseNames = { collect: 'reading starting reply', send: 'sending message', await: 'waiting for reply', done: 'done' };
+  const phaseNames = { collect: 'reading starting reply', send: 'sending message', await: 'waiting for reply',
+    operator: 'delivering operator message', done: 'done' };
   let phase = s.phase ? (phaseNames[s.phase] || s.phase) : '—';
-  if (s.op && s.op.generating) phase += ' (generating…)';
+  if (s.phase === 'operator' && s.operator) {
+    phase += ' — ' + s.operator.targets.map((a) => {
+      const d = s.operator.deliveries[a];
+      const st = d.result ? 'replied' : d.op && d.op.generating ? 'generating…' : d.submitted ? 'waiting for reply' : 'sending';
+      return `${a}: ${st}`;
+    }).join(', ');
+  } else if (s.op && s.op.generating) phase += ' (generating…)';
   else if (s.op && s.op.note) phase += ` (${s.op.note})`;
   $('stPhase').textContent = phase;
 
   $('stSpeaker').textContent = s.currentSpeaker ? `Agent ${s.currentSpeaker}` +
     (s.tabs && s.tabs[s.currentSpeaker] ? ` (tab ${s.tabs[s.currentSpeaker].tabId})` : '') : '—';
   $('stTurn').textContent = s.config ? `${s.turn || 0} / ${s.config.maxTurns > 0 ? s.config.maxTurns : '∞ (unlimited)'}` : '—';
+  $('opSend').disabled = !active || s.phase === 'operator';
+  $('opStatus').textContent = !active ? 'Available while the bridge is running or paused.'
+    : s.phase === 'operator' ? 'Waiting for the agents to answer the operator message…'
+    : s.lastOperatorMessage ? `Last operator message (${fmtTime(s.lastOperatorMessage.at)}): ${s.lastOperatorMessage.text.slice(0, 120)}` : '';
   $('stError').textContent = s.lastError ? `${s.lastError.message} [${s.lastError.code}]` : 'none';
 
   if (s.lastMessage) {
@@ -191,6 +202,18 @@ $('start').addEventListener('click', async () => {
   render();
 });
 $('pause').addEventListener('click', () => act('UI_PAUSE'));
+$('opSend').addEventListener('click', async () => {
+  const targets = [];
+  if ($('opA').checked) targets.push('A');
+  if ($('opB').checked) targets.push('B');
+  const text = $('opText').value.trim();
+  if (!text) { showActionError('Type an operator message first.'); return; }
+  if (!targets.length) { showActionError('Choose at least one agent to send the operator message to.'); return; }
+  $('opSend').disabled = true;
+  const r = await act('UI_INTERRUPT', { text, targets, stopGeneration: $('opStop').checked, after: $('opAfter').value });
+  if (r && r.ok) $('opText').value = '';
+  render();
+});
 $('resume').addEventListener('click', () => act('UI_RESUME'));
 $('stop').addEventListener('click', () => act('UI_STOP'));
 $('clearLog').addEventListener('click', () => act('UI_CLEAR_LOG'));

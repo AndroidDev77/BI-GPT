@@ -66,6 +66,28 @@ async function handleUiResume() {
   return Bridge.dispatch({ type: 'UI_RESUME' });
 }
 
+async function handleUiInterrupt(msg) {
+  const state = await Store.loadState();
+  if (state.status !== 'running' && state.status !== 'paused') {
+    return { ok: false, error: 'Start the bridge first; operator messages interrupt a running or paused bridge.' };
+  }
+  const targets = ['A', 'B'].filter((a) => Array.isArray(msg.targets) && msg.targets.includes(a));
+  for (const a of targets) {
+    const health = await Bridge.tabHealth(state.tabs[a].tabId);
+    if (!health.exists) return { ok: false, error: `Agent ${a}'s tab no longer exists.` };
+    if (health.discarded) return { ok: false, error: `Agent ${a}'s tab is discarded/asleep. Click on it once to reload it.` };
+    try {
+      await Bridge.ensureContentScript(state.tabs[a].tabId);
+    } catch (err) {
+      return { ok: false, error: `Could not connect to Agent ${a}'s tab (${err.message}).` };
+    }
+  }
+  return Bridge.dispatch({
+    type: 'UI_INTERRUPT', text: String(msg.text || '').slice(0, 20000), targets,
+    stopGeneration: msg.stopGeneration !== false, after: msg.after,
+  });
+}
+
 async function handleUiDiagnose(msg) {
   const lines = [];
   for (const a of ['A', 'B']) {
@@ -93,6 +115,8 @@ async function handleMessage(msg, sender) {
     switch (msg.type) {
       case 'UI_START': return handleUiStart(msg);
       case 'UI_RESUME': return handleUiResume();
+      case 'UI_INTERRUPT':
+        return handleUiInterrupt(msg);
       case 'UI_PAUSE':
       case 'UI_STOP':
       case 'UI_CLEAR_HISTORY':

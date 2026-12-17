@@ -300,6 +300,19 @@
       return;
     }
 
+    // Operator interrupt: stop the reply in progress so the operator message can be sent right away.
+    if (msg.stopGeneration && Adapter.isGenerating()) {
+      const stopButton = Adapter.findStopButton();
+      if (stopButton) {
+        log('info', 'Stopping the current reply for the operator message');
+        stopButton.click();
+        await waitFor(() => !Adapter.isGenerating(), 10000, 250);
+        await sleep(800);
+      } else {
+        log('warn', 'No Stop button found; waiting for the current reply to finish');
+      }
+    }
+
     // Never type while the target is still producing a reply.
     while (Adapter.isGenerating()) {
       progress(true, 0, 'Waiting for the agent to finish before sending');

@@ -73,6 +73,14 @@
     return pre ? pre + '\n\n' + body : body;
   }
 
+  const OPERATOR_PREAMBLE =
+    'This is a message from the human operator who is supervising your conversation with the other agent. ' +
+    'Follow the instructions inside OPERATOR_MESSAGE, then continue the conversation.';
+
+  function buildOperatorEnvelope(nonce, text) {
+    return `${OPERATOR_PREAMBLE}\n\n<OPERATOR_MESSAGE id="${nonce}">\n${text}\n</OPERATOR_MESSAGE>`;
+  }
+
   /** The subset of configuration the content script needs. */
   function contentConfig(c) {
     return {
@@ -135,16 +143,71 @@
         acceptManual: !!o.acceptManual, config: cc,
       });
       log(ctx, 'info', `Watching ${label(p.to)} for its reply to turn ${p.turn}`);
+    } else if (state.phase === 'operator' && state.operator) {
+      state.op = null;
+      for (const agent of state.operator.targets) {
+        const d = state.operator.deliveries[agent];
+        if (!d.result) armDelivery(state, ctx, agent, o);
+      }
     } else {
       state.op = null;
     }
+  }
+
+  /** Arm (or re-arm) the send/await operation that delivers the operator message to one agent. */
+  function armDelivery(state, ctx, agent, opts) {
+    const o = opts || {};
+    const d = state.operator.deliveries[agent];
+    const id = H.randomId('op');
+    const now = Date.now();
+    const cc = contentConfig(state.config);
+    const kind = d.submitted ? 'await' : 'send';
+    d.op = { id, kind, agent, scope: 'operator', startedAt: now, lastProgressAt: now, generating: false, textLength: -1, note: '' };
+    if (kind === 'send') {
+      cmd(state, ctx, agent, {
+        type: 'AB_SEND', opId: id, agent, nonce: d.nonce, text: d.envelope,
+        attempted: !!d.submitAttempted, stopGeneration: !!state.operator.stopGeneration && !d.stopRequested, config: cc,
+      });
+      d.stopRequested = true;
+    } else {
+      cmd(state, ctx, agent, { type: 'AB_AWAIT', opId: id, agent, nonce: d.nonce, acceptManual: !!o.acceptManual, config: cc });
+    }
+  }
+
+  /** Every outstanding operation: the relay op, or one per operator-message recipient. */
+  function activeOps(state) {
+    const ops = [];
+    if (state.op) ops.push(state.op);
+    if (state.operator) {
+      for (const a of ['A', 'B']) {
+        const d = state.operator.deliveries[a];
+        if (d && d.op) ops.push(d.op);
+      }
+    }
+    return ops;
+  }
+
+  function deliveryOf(state, op) {
+    return op && op.scope === 'operator' && state.operator ? state.operator.deliveries[op.agent] : null;
+  }
+
+  function clearOps(state) {
+    state.op = null;
+    if (state.operator) for (const a of ['A', 'B']) if (state.operator.deliveries[a]) state.operator.deliveries[a].op = null;
+  }
+
+  /** Re-arm one specific op (relay or operator delivery). */
+  function rearm(state, ctx, op) {
+    if (op.scope === 'operator') armDelivery(state, ctx, op.agent);
+    else armCurrentOp(state, ctx);
   }
 
   function stop(state, ctx, reason, error) {
     state.status = 'stopped';
     state.phase = 'done';
     state.stopReason = reason;
-    state.op = null;
+    clearOps(state);
+    state.operator = null;
     state.timestamps.stoppedAt = Date.now();
     if (error) state.lastError = { code: error.code || 'error', message: error.message || reason, at: Date.now() };
     cancelBoth(state, ctx);
@@ -154,7 +217,7 @@
 
   function pauseWithError(state, ctx, code, message) {
     state.status = 'paused';
-    state.op = null;
+    clearOps(state);
     state.lastError = { code, message, at: Date.now() };
     cancelBoth(state, ctx);
     ctx.effects.push({ kind: 'alarm', on: false });
@@ -163,11 +226,67 @@
 
   /** Returns the op when the report matches the outstanding operation, else null. */
   function currentOp(state, event, kinds) {
-    const op = state.op;
-    if (state.status !== 'running' || !op || op.id !== event.opId) return null;
+    if (state.status !== 'running') return null;
+    const op = activeOps(state).find((o) => o.id === event.opId);
+    if (!op) return null;
     if (kinds && !kinds.includes(op.kind)) return null;
     if (event.tabId != null && state.tabs[op.agent].tabId !== event.tabId) return null;
     return op;
+  }
+
+  /** Turn a completed reply into the next relay message (turn limit / duplicate checks first). */
+  function forwardReply(state, ctx, agent, text, hash, kind) {
+    if (kind !== 'collect' && state.config.maxTurns > 0 && state.turn >= state.config.maxTurns) {
+      stop(state, ctx, `Maximum turns reached (${state.config.maxTurns})`);
+      return;
+    }
+    if (state.forwardedHashes.includes(hash) || (state.pending && state.pending.hash === hash)) {
+      state.duplicateCount += 1;
+      if (kind === 'collect') {
+        stop(state, ctx,
+          `${label(agent)}'s latest response was already forwarded in an earlier run. Give ${label(agent)} a new ` +
+          'prompt, start from the other agent, or press "Clear history" if you really want to forward it again.',
+          { code: 'duplicate' });
+      } else {
+        stop(state, ctx,
+          `${label(agent)}'s response is identical to a message that was already forwarded (duplicate protection)`,
+          { code: 'duplicate' });
+      }
+      return;
+    }
+
+    const to = other(agent);
+    const turn = state.turn + 1;
+    const nonce = H.randomId('ab');
+    state.pending = {
+      id: nonce, from: agent, to, turn, hash, text,
+      envelope: buildEnvelope(state, agent, turn, nonce, text),
+      submitAttempted: false, submitted: false, createdAt: Date.now(),
+    };
+    state.turn = turn;
+    state.phase = 'send';
+    state.currentSpeaker = to;
+    log(ctx, 'info', `Forwarding ${agent} → ${to} (turn ${turn}/${turnLimit(state.config)})`);
+    armCurrentOp(state, ctx);
+  }
+
+  /** All recipients answered the operator message: continue the relay or pause. */
+  function finishOperator(state, ctx) {
+    const o = state.operator;
+    state.operator = null;
+    if (o.after === 'pause') {
+      state.status = 'paused';
+      state.phase = 'collect';
+      state.currentSpeaker = o.targets.includes(state.currentSpeaker) ? state.currentSpeaker : o.targets[0];
+      state.lastError = null;
+      ctx.effects.push({ kind: 'alarm', on: false });
+      log(ctx, 'info', `Operator replies received. Paused — RESUME forwards ${label(state.currentSpeaker)}'s latest reply.`);
+      return;
+    }
+    const agent = o.continueFrom;
+    const r = o.deliveries[agent].result;
+    log(ctx, 'info', `Operator replies received; continuing the relay with ${label(agent)}'s reply`);
+    forwardReply(state, ctx, agent, r.text, r.hash, 'operator');
   }
 
   // ---------------------------------------------------------------------------
@@ -207,7 +326,7 @@
         return;
       }
       state.status = 'paused';
-      state.op = null;
+      clearOps(state);
       cancelBoth(state, ctx);
       ctx.effects.push({ kind: 'alarm', on: false });
       log(ctx, 'info', `Paused by user (phase: ${state.phase}, turn ${state.turn})`);
@@ -224,7 +343,10 @@
         opts.acceptManual = true;
         log(ctx, 'warn', 'Resuming after a manual message: the latest reply in that conversation will be used.');
       }
-      if (errCode === 'send_unconfirmed' && state.pending) {
+      if (errCode === 'send_unconfirmed' && state.phase === 'operator' && state.operator) {
+        for (const a of state.operator.targets) state.operator.deliveries[a].submitAttempted = false;
+      }
+      if (errCode === 'send_unconfirmed' && state.pending && state.phase !== 'operator') {
         // The content script still checks that the message is absent before re-sending.
         state.pending.submitAttempted = false;
         log(ctx, 'warn', 'Resuming after an unconfirmed send: the message will be re-sent only if it is not already in the conversation.');
@@ -234,6 +356,56 @@
       ctx.effects.push({ kind: 'alarm', on: true });
       log(ctx, 'info', `Resumed (phase: ${state.phase}, turn ${state.turn})`);
       armCurrentOp(state, ctx, opts);
+    },
+
+    UI_INTERRUPT(state, ev, ctx) {
+      if (state.status !== 'running' && state.status !== 'paused') {
+        ctx.reply = { ok: false, error: 'Start the bridge first; operator messages interrupt a running or paused bridge.' };
+        return;
+      }
+      if (state.phase === 'operator' && state.operator) {
+        ctx.reply = { ok: false, error: 'An operator message is still being delivered. Wait for the replies, or STOP.' };
+        return;
+      }
+      const text = String(ev.text || '').trim();
+      const targets = ['A', 'B'].filter((a) => (ev.targets || []).includes(a));
+      if (!text) { ctx.reply = { ok: false, error: 'Type a message first.' }; return; }
+      if (!targets.length) { ctx.reply = { ok: false, error: 'Choose at least one agent.' }; return; }
+
+      // Interrupt the relay.
+      cancelBoth(state, ctx);
+      clearOps(state);
+      const p = state.pending;
+      if (p && state.phase === 'send' && !p.submitAttempted) {
+        log(ctx, 'warn', `Turn ${p.turn} (${p.from} → ${p.to}) was not delivered and is discarded`);
+      } else if (p && (state.phase === 'await' || state.phase === 'send')) {
+        log(ctx, 'warn', `${label(p.to)}'s reply to turn ${p.turn} will not be forwarded`);
+      }
+      state.pending = null;
+
+      let after = ev.after;
+      let continueFrom = null;
+      if (after !== 'pause') {
+        const wanted = after === 'A' || after === 'B' ? after : state.currentSpeaker;
+        continueFrom = targets.includes(wanted) ? wanted : targets[0];
+        after = 'continue';
+      }
+
+      const deliveries = {};
+      for (const a of targets) {
+        const nonce = H.randomId('om');
+        deliveries[a] = { nonce, envelope: buildOperatorEnvelope(nonce, text), submitAttempted: false, submitted: false, result: null, op: null };
+      }
+      state.operator = { text, targets, after, continueFrom, stopGeneration: ev.stopGeneration !== false, deliveries, startedAt: Date.now() };
+      state.status = 'running';
+      state.phase = 'operator';
+      state.lastError = null;
+      state.lastOperatorMessage = { text: text.slice(0, 2000), targets, at: Date.now() };
+      ctx.effects.push({ kind: 'alarm', on: true });
+      log(ctx, 'info',
+        `Operator message → ${targets.map(label).join(' and ')}: "${snippet(text)}". ` +
+        (after === 'pause' ? 'The bridge will pause after the replies.' : `Afterwards the relay continues with ${label(continueFrom)}'s reply.`));
+      armCurrentOp(state, ctx);
     },
 
     UI_STOP(state, ev, ctx) {
@@ -276,9 +448,11 @@
       if (ev.reason === 'load') log(ctx, 'info', `${label(agent)} page connected`);
       if (!checkConversation(state, ctx, agent, ev.url)) return;
       // Only a freshly loaded content script has lost its operation; an in-page (SPA) URL change has not.
-      if (ev.reason === 'load' && state.status === 'running' && state.op && state.op.agent === agent) {
-        log(ctx, 'warn', `${label(agent)} content script restarted during "${state.op.kind}"; re-arming safely`);
-        armCurrentOp(state, ctx);
+      if (ev.reason === 'load' && state.status === 'running') {
+        for (const op of activeOps(state).filter((o) => o.agent === agent)) {
+          log(ctx, 'warn', `${label(agent)} content script restarted during "${op.kind}"; re-arming safely`);
+          rearm(state, ctx, op);
+        }
       }
     },
 
@@ -301,13 +475,23 @@
     },
 
     CS_OP_LOST(state, ev, ctx) {
-      if (state.status !== 'running' || !state.op || state.op.id !== ev.opId) return;
-      log(ctx, 'warn', `${label(state.op.agent)} is no longer running operation ${state.op.kind}; re-arming`);
-      armCurrentOp(state, ctx);
+      const op = currentOp(state, ev);
+      if (!op) return;
+      log(ctx, 'warn', `${label(op.agent)} is no longer running operation ${op.kind}; re-arming`);
+      rearm(state, ctx, op);
     },
 
     CS_SEND_COMMIT(state, ev, ctx) {
       const op = currentOp(state, ev, ['send']);
+      const d = deliveryOf(state, op);
+      if (d) {
+        if (d.nonce !== ev.nonce) { ctx.reply = { ok: true, proceed: false }; return; }
+        d.submitAttempted = true;
+        op.lastProgressAt = Date.now();
+        ctx.reply = { ok: true, proceed: true };
+        log(ctx, 'info', `Submitting operator message to ${label(op.agent)}`);
+        return;
+      }
       if (!op || state.phase !== 'send' || !state.pending || state.pending.id !== ev.nonce) {
         ctx.reply = { ok: true, proceed: false };
         return;
@@ -326,6 +510,18 @@
     CS_SEND_RESULT(state, ev, ctx) {
       const op = currentOp(state, ev, ['send']);
       if (!op) return;
+      const d = deliveryOf(state, op);
+      if (d) {
+        d.submitted = true;
+        op.kind = 'await';
+        op.lastProgressAt = Date.now();
+        op.textLength = -1;
+        log(ctx, ev.status === 'already_present' ? 'warn' : 'info',
+          ev.status === 'already_present'
+            ? `Operator message was already present in ${label(op.agent)}'s conversation — not sent again`
+            : `Operator message submitted to ${label(op.agent)}`);
+        return;
+      }
       const p = state.pending;
       p.submitted = true;
       p.submittedAt = Date.now();
@@ -344,7 +540,9 @@
     CS_SEND_ERROR(state, ev, ctx) {
       const op = currentOp(state, ev, ['send']);
       if (!op) return;
-      if (state.pending && typeof ev.attempted === 'boolean') state.pending.submitAttempted = ev.attempted;
+      const d = deliveryOf(state, op);
+      if (d && typeof ev.attempted === 'boolean') d.submitAttempted = ev.attempted;
+      else if (state.pending && typeof ev.attempted === 'boolean') state.pending.submitAttempted = ev.attempted;
       const msg = `${label(op.agent)}: ${ev.message || ev.code}`;
       if (ev.fatal) stop(state, ctx, msg, { code: ev.code, message: msg });
       else pauseWithError(state, ctx, ev.code || 'send_failed', msg);
@@ -398,42 +596,24 @@
         stop(state, ctx, `${label(agent)} output the stop phrase ${stopPhrase}`);
         return;
       }
-      if (op.kind === 'await' && state.config.maxTurns > 0 && state.turn >= state.config.maxTurns) {
-        stop(state, ctx, `Maximum turns reached (${state.config.maxTurns})`);
-        return;
-      }
-      if (state.forwardedHashes.includes(hash) || (state.pending && state.pending.hash === hash)) {
-        state.duplicateCount += 1;
-        if (op.kind === 'collect') {
-          stop(state, ctx,
-            `${label(agent)}'s latest response was already forwarded in an earlier run. Give ${label(agent)} a new ` +
-            'prompt, start from the other agent, or press "Clear history" if you really want to forward it again.',
-            { code: 'duplicate' });
-        } else {
-          stop(state, ctx,
-            `${label(agent)}'s response is identical to a message that was already forwarded (duplicate protection)`,
-            { code: 'duplicate' });
+      const d = deliveryOf(state, op);
+      if (d) {
+        d.op = null;
+        d.result = { text, hash, ids };
+        const waiting = state.operator.targets.filter((a) => !state.operator.deliveries[a].result);
+        if (waiting.length) {
+          log(ctx, 'info', `Waiting for ${waiting.map(label).join(' and ')} to answer the operator message`);
+          return;
         }
+        finishOperator(state, ctx);
         return;
       }
-
-      const to = other(agent);
-      const turn = state.turn + 1;
-      const nonce = H.randomId('ab');
-      state.pending = {
-        id: nonce, from: agent, to, turn, hash, text,
-        envelope: buildEnvelope(state, agent, turn, nonce, text),
-        submitAttempted: false, submitted: false, createdAt: Date.now(),
-      };
-      state.turn = turn;
-      state.phase = 'send';
-      state.currentSpeaker = to;
-      log(ctx, 'info', `Forwarding ${agent} → ${to} (turn ${turn}/${turnLimit(state.config)})`);
-      armCurrentOp(state, ctx);
+      forwardReply(state, ctx, agent, text, hash, op.kind);
     },
 
     CMD_FAILED(state, ev, ctx) {
-      if (!state.op || state.op.id !== ev.opId) return;
+      const op = activeOps(state).find((o) => o.id === ev.opId);
+      if (!op) return;
       log(ctx, 'warn', `Could not reach ${label(ev.agent)}'s page (${ev.error}). Waiting for it to reconnect…`);
     },
 
@@ -480,30 +660,33 @@
           return;
         }
       }
-      const op = state.op;
-      if (!op) {
+      const ops = activeOps(state);
+      if (!ops.length) {
         log(ctx, 'warn', 'Running without an outstanding operation; re-arming');
         armCurrentOp(state, ctx);
         return;
       }
       const now = Date.now();
-      const idle = now - op.lastProgressAt;
       const c = state.config;
-      if (op.kind === 'send' && idle > c.sendTimeoutMs) {
-        pauseWithError(state, ctx, 'send_timeout',
-          `Could not deliver turn ${state.pending && state.pending.turn} to ${label(op.agent)} within ${Math.round(c.sendTimeoutMs / 1000)}s`);
-        return;
+      for (const op of ops) {
+        const idle = now - op.lastProgressAt;
+        const what = op.scope === 'operator' ? 'the operator message' : `turn ${state.pending && state.pending.turn}`;
+        if (op.kind === 'send' && idle > c.sendTimeoutMs) {
+          pauseWithError(state, ctx, 'send_timeout',
+            `Could not deliver ${what} to ${label(op.agent)} within ${Math.round(c.sendTimeoutMs / 1000)}s`);
+          return;
+        }
+        if (op.kind !== 'send' && idle > c.responseTimeoutMs) {
+          stop(state, ctx, `No response progress from ${label(op.agent)} for ${Math.round(idle / 1000)}s`, { code: 'timeout' });
+          return;
+        }
+        if (op.kind !== 'send' && now - op.startedAt > c.maxResponseMs) {
+          stop(state, ctx, `${label(op.agent)}'s response exceeded ${Math.round(c.maxResponseMs / 60000)} minutes`, { code: 'timeout' });
+          return;
+        }
       }
-      if (op.kind !== 'send' && idle > c.responseTimeoutMs) {
-        stop(state, ctx, `No response progress from ${label(op.agent)} for ${Math.round(idle / 1000)}s`, { code: 'timeout' });
-        return;
-      }
-      if (op.kind !== 'send' && now - op.startedAt > c.maxResponseMs) {
-        stop(state, ctx, `${label(op.agent)}'s response exceeded ${Math.round(c.maxResponseMs / 60000)} minutes`, { code: 'timeout' });
-        return;
-      }
-      // Wake the content script (timers in background tabs are throttled) and verify it still runs the op.
-      ctx.effects.push({ kind: 'poke', agent: op.agent, tabId: state.tabs[op.agent].tabId, opId: op.id });
+      // Wake the content scripts (timers in background tabs are throttled) and verify they still run their ops.
+      for (const op of ops) ctx.effects.push({ kind: 'poke', agent: op.agent, tabId: state.tabs[op.agent].tabId, opId: op.id });
     },
   };
 
