@@ -66,6 +66,24 @@ async function handleUiResume() {
   return Bridge.dispatch({ type: 'UI_RESUME' });
 }
 
+async function handleUiNudge() {
+  const state = await Store.loadState();
+  if (state.status === 'paused') {
+    // A nudge while paused also resumes: check both tabs first, as RESUME does.
+    for (const a of ['A', 'B']) {
+      const health = await Bridge.tabHealth(state.tabs[a].tabId);
+      if (!health.exists) return { ok: false, error: `Agent ${a}'s tab no longer exists. Press STOP and start again.` };
+      if (health.discarded) return { ok: false, error: `Agent ${a}'s tab is discarded/asleep. Click on it once to reload it.` };
+      try {
+        await Bridge.ensureContentScript(state.tabs[a].tabId);
+      } catch (err) {
+        return { ok: false, error: `Could not connect to Agent ${a}'s tab (${err.message}).` };
+      }
+    }
+  }
+  return Bridge.dispatch({ type: 'UI_NUDGE' });
+}
+
 async function handleUiDiagnose(msg) {
   const lines = [];
   for (const a of ['A', 'B']) {
@@ -93,6 +111,7 @@ async function handleMessage(msg, sender) {
     switch (msg.type) {
       case 'UI_START': return handleUiStart(msg);
       case 'UI_RESUME': return handleUiResume();
+      case 'UI_NUDGE': return handleUiNudge();
       case 'UI_NOTE':
         return Bridge.dispatch({
           type: 'UI_NOTE', text: String(msg.text || '').slice(0, 20000),

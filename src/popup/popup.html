@@ -58,6 +58,16 @@
         <input id="responseTimeoutSec" type="number" min="15" max="3600" step="5">
       </div>
       <div class="row">
+        <label for="nudgeAfterSec" title="If the agent you are waiting on shows no progress for this long, send it the nudge message. 0 = never.">Nudge a stalled agent after (s, 0 = never)</label>
+        <input id="nudgeAfterSec" type="number" min="0" max="3600" step="5">
+      </div>
+      <div class="row">
+        <label for="maxNudges">Nudges per turn before pausing</label>
+        <input id="maxNudges" type="number" min="0" max="10" step="1">
+      </div>
+      <label for="nudgeText" class="block">Nudge message</label>
+      <textarea id="nudgeText" rows="3"></textarea>
+      <div class="row">
         <label for="autoRetryOnError">Click "Retry" on ChatGPT errors</label>
         <input id="autoRetryOnError" type="checkbox">
       </div>
@@ -74,6 +84,7 @@
     <button id="start" class="primary">START</button>
     <button id="pause">PAUSE</button>
     <button id="resume">RESUME</button>
+    <button id="nudge" title="Send the nudge message to the agent the bridge is waiting on (resumes if paused)">NUDGE</button>
     <button id="stop" class="danger">STOP</button>
   </section>
   <div id="actionError" class="action-error" hidden></div>

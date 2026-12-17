@@ -95,12 +95,46 @@
     return `${REDO_INSTRUCTION}\n\n${noteBlocks(notes)}\n\n[redo request ${nonce}]`;
   }
 
+  /** Nudge message: asks a stalled agent to send its reply to the other agent again. */
+  function buildNudgeEnvelope(state, nonce, notes) {
+    const parts = [String(state.config.nudgeText || '').trim()];
+    if (notes && notes.length) {
+      parts[0] += ' ' + NOTE_INSTRUCTION;
+      parts.push(noteBlocks(notes));
+    }
+    parts.push(`[nudge ${nonce}]`);
+    return parts.join('\n\n');
+  }
+
   /** Re-render the pending relay message (after notes were folded into it). */
   function rebuildPending(state) {
     const p = state.pending;
-    p.envelope = p.kind === 'redo'
-      ? buildRedoEnvelope(p.id, p.notes)
-      : buildEnvelope(state, p.from, p.turn, p.id, p.text, p.notes);
+    p.envelope = p.kind === 'redo' ? buildRedoEnvelope(p.id, p.notes)
+      : p.kind === 'nudge' ? buildNudgeEnvelope(state, p.id, p.notes)
+        : buildEnvelope(state, p.from, p.turn, p.id, p.text, p.notes);
+  }
+
+  /** The agent whose reply the bridge is waiting for (or is about to wait for), else null. */
+  function currentWriter(state) {
+    const p = state.pending;
+    return p && (state.phase === 'await' || (state.phase === 'send' && p.submitAttempted)) ? p.to : null;
+  }
+
+  /** Ask the stalled agent to send its reply again. Its next reply is forwarded as usual. */
+  function startNudge(state, ctx, agent, manual) {
+    const nonce = H.randomId('ab');
+    state.pending = {
+      id: nonce, kind: 'nudge', from: 'bridge', to: agent, turn: state.turn, hash: null, text: null,
+      notes: takeQueuedNotes(state, agent), stopGeneration: true,
+      submitAttempted: false, submitted: false, createdAt: Date.now(),
+    };
+    rebuildPending(state);
+    state.phase = 'send';
+    state.currentSpeaker = agent;
+    if (!manual) state.nudges = (state.nudges || 0) + 1;
+    log(ctx, 'warn', manual
+      ? `Nudging ${label(agent)} (by operator)`
+      : `${label(agent)} has stalled: nudging it (${state.nudges}/${state.config.maxNudges})`);
   }
 
   function takeQueuedNotes(state, agent) {
@@ -170,8 +204,8 @@
         type: 'AB_AWAIT', opId: id, agent: p.to, nonce: p.id,
         acceptManual: !!o.acceptManual, config: cc,
       });
-      log(ctx, 'info', p.kind === 'redo'
-        ? `Watching ${label(p.to)} for its redone reply`
+      log(ctx, 'info', p.kind === 'redo' ? `Watching ${label(p.to)} for its redone reply`
+        : p.kind === 'nudge' ? `Watching ${label(p.to)} for its reply after the nudge`
         : `Watching ${label(p.to)} for its reply to turn ${p.turn}`);
     } else {
       state.op = null;
@@ -268,6 +302,7 @@
         state.pending.submitAttempted = false;
         log(ctx, 'warn', 'Resuming after an unconfirmed send: the message will be re-sent only if it is not already in the conversation.');
       }
+      if (errCode === 'timeout') state.nudges = 0;
       state.status = 'running';
       state.lastError = null;
       ctx.effects.push({ kind: 'alarm', on: true });
@@ -293,7 +328,7 @@
       const p = state.pending;
       const unsent = state.phase === 'send' && p && !p.submitAttempted;
       // Who is currently writing a reply (or about to, because its message was already submitted)?
-      const writer = p && (state.phase === 'await' || (state.phase === 'send' && p.submitAttempted)) ? p.to : null;
+      const writer = currentWriter(state);
 
       if (unsent && targets.includes(p.to)) {
         // The next message to this agent has not been typed in yet: fold the note into it right away.
@@ -321,6 +356,29 @@
       }
       const waitingFor = targets.map((a) => `${label(a)} gets it with its next incoming message`).join('; ');
       log(ctx, 'info', `Note queued: ${waitingFor}`);
+    },
+
+    UI_NUDGE(state, ev, ctx) {
+      if (state.status !== 'running' && state.status !== 'paused') {
+        ctx.reply = { ok: false, error: 'Start the bridge first.' };
+        return;
+      }
+      const writer = currentWriter(state);
+      if (!writer) {
+        ctx.reply = { ok: false, error: 'Nothing to nudge: the bridge is not waiting for a reply right now.' };
+        return;
+      }
+      startNudge(state, ctx, writer, true);
+      if (state.status === 'paused') {
+        if (state.lastError && state.lastError.code === 'timeout') state.nudges = 0;
+        state.status = 'running';
+        state.lastError = null;
+        ctx.effects.push({ kind: 'alarm', on: true });
+        log(ctx, 'info', 'Resumed by the nudge');
+      } else {
+        cancelBoth(state, ctx);
+      }
+      armCurrentOp(state, ctx);
     },
 
     UI_STOP(state, ev, ctx) {
@@ -407,8 +465,8 @@
       else if (p.from === 'B') state.lastMessageHashFromB = p.hash;
       op.lastProgressAt = Date.now();
       ctx.reply = { ok: true, proceed: true };
-      log(ctx, 'info', p.kind === 'redo'
-        ? `Submitting operator note + redo request to ${label(p.to)}`
+      log(ctx, 'info', p.kind === 'redo' ? `Submitting operator note + redo request to ${label(p.to)}`
+        : p.kind === 'nudge' ? `Submitting nudge to ${label(p.to)}`
         : `Submitting turn ${p.turn} to ${label(p.to)}${p.notes && p.notes.length ? ' (with operator note)' : ''}`);
     },
 
@@ -517,6 +575,7 @@
       };
       if (notes.length) log(ctx, 'info', `Operator note attached to turn ${turn} for ${label(to)}`);
       state.turn = turn;
+      state.nudges = 0;
       state.phase = 'send';
       state.currentSpeaker = to;
       log(ctx, 'info', `Forwarding ${agent} → ${to} (turn ${turn}/${turnLimit(state.config)})`);
@@ -583,6 +642,19 @@
       if (op.kind === 'send' && idle > c.sendTimeoutMs) {
         pauseWithError(state, ctx, 'send_timeout',
           `Could not deliver turn ${state.pending && state.pending.turn} to ${label(op.agent)} within ${Math.round(c.sendTimeoutMs / 1000)}s`);
+        return;
+      }
+      if (op.kind === 'await' && c.nudgeAfterMs > 0 && idle > c.nudgeAfterMs && (state.nudges || 0) < c.maxNudges) {
+        startNudge(state, ctx, op.agent, false);
+        cancelBoth(state, ctx);
+        armCurrentOp(state, ctx);
+        return;
+      }
+      if (op.kind === 'await' && idle > c.responseTimeoutMs) {
+        const tried = state.nudges ? ` (after ${state.nudges} nudge${state.nudges > 1 ? 's' : ''})` : '';
+        pauseWithError(state, ctx, 'timeout',
+          `No response progress from ${label(op.agent)} for ${Math.round(idle / 1000)}s${tried}. ` +
+          `Check its tab, then press NUDGE or RESUME.`);
         return;
       }
       if (op.kind !== 'send' && idle > c.responseTimeoutMs) {

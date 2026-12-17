@@ -50,8 +50,10 @@ function submit() {
   btn.disabled = false; btn.setAttribute('aria-label', VARIANT === 'new' ? 'Start Voice' : 'Stop streaming');
   const sawNote = t.includes('<OPERATOR_MESSAGE');
   const isRedo = t.includes('[redo request');
-  const tag = isRedo ? ' [redo with note]' : sawNote ? ' [saw note]' : '';
-  const reply = (n >= FINISH_AT ? 'All done here. <FINISHED>' : `Reply ${n} from ${AGENT}${tag}. I read ${t.length} chars.\n\nPoint one\n\n- item **bold**\n- item two`);
+  const isNudge = t.includes('[nudge ab-');
+  const tag = isRedo ? ' [redo with note]' : isNudge ? ' [after nudge]' : sawNote ? ' [saw note]' : '';
+  // STALL: this reply finishes with no text at all (like ChatGPT sometimes does).
+  const reply = n === +'MOCK_STALL' ? '' : (n >= FINISH_AT ? 'All done here. <FINISHED>' : `Reply ${n} from ${AGENT}${tag}. I read ${t.length} chars.\n\nPoint one\n\n- item **bold**\n- item two`);
   setTimeout(() => {
     let md;
     if (VARIANT === 'new') md = addMsg('assistant', '');

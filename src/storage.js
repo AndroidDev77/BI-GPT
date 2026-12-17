@@ -16,12 +16,19 @@
     'This is a message from the other agent. Respond directly to the content inside AGENT_MESSAGE. ' +
     'Do not address the human operator unless necessary.';
 
+  const DEFAULT_NUDGE =
+    'Your last reply did not come through to the other agent. Please write your reply to the other ' +
+    "agent's last AGENT_MESSAGE again now, as plain text in this chat. It will be forwarded to the other agent.";
+
   const DEFAULT_CONFIG = Object.freeze({
     maxTurns: 20,               // number of messages the bridge forwards before stopping (0 = unlimited)
     delayMs: 1500,              // extra wait after a response is complete and stable
     stopPhrase: '<FINISHED>',
     stabilizationMs: 2000,      // response text + "generating" indicator must be quiet this long
-    responseTimeoutMs: 180000,  // stop if no progress (no text growth, not generating) for this long
+    responseTimeoutMs: 180000,  // pause if no progress (no text growth, not generating) for this long
+    nudgeAfterMs: 60000,        // send the nudge message after this long without progress (0 = never)
+    maxNudges: 2,               // automatic nudges per turn before pausing
+    nudgeText: DEFAULT_NUDGE,
     maxResponseMs: 1800000,     // hard cap for a single response (30 min)
     sendTimeoutMs: 90000,       // pause if a message cannot be delivered within this time
     sendConfirmMs: 20000,       // time allowed for the submitted message to appear in the conversation
@@ -59,6 +66,7 @@
       lastError: null,
       operatorNotes: { A: [], B: [] }, // queued notes, attached to each agent's next incoming message
       lastOperatorNote: null,
+      nudges: 0,                // nudges sent for the current turn
       timestamps: { startedAt: null, updatedAt: null, stoppedAt: null },
     };
   }
@@ -77,6 +85,9 @@
       stopPhrase: String(c.stopPhrase == null ? '' : c.stopPhrase).slice(0, 200),
       stabilizationMs: clampInt(c.stabilizationMs, 300, 60000, DEFAULT_CONFIG.stabilizationMs),
       responseTimeoutMs: clampInt(c.responseTimeoutMs, 15000, 3600000, DEFAULT_CONFIG.responseTimeoutMs),
+      nudgeAfterMs: Number(c.nudgeAfterMs) === 0 ? 0 : clampInt(c.nudgeAfterMs, 20000, 3600000, DEFAULT_CONFIG.nudgeAfterMs),
+      maxNudges: clampInt(c.maxNudges, 0, 10, DEFAULT_CONFIG.maxNudges),
+      nudgeText: (String(c.nudgeText == null ? '' : c.nudgeText).trim() || DEFAULT_NUDGE).slice(0, 4000),
       maxResponseMs: clampInt(c.maxResponseMs, 60000, 7200000, DEFAULT_CONFIG.maxResponseMs),
       sendTimeoutMs: clampInt(c.sendTimeoutMs, 15000, 3600000, DEFAULT_CONFIG.sendTimeoutMs),
       sendConfirmMs: clampInt(c.sendConfirmMs, 3000, 120000, DEFAULT_CONFIG.sendConfirmMs),
