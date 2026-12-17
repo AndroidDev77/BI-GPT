@@ -135,26 +135,23 @@ function render() {
   if (status === 'stopped' && s.stopReason) statusText += ' — ' + s.stopReason;
   $('stStatus').textContent = statusText;
 
-  const phaseNames = { collect: 'reading starting reply', send: 'sending message', await: 'waiting for reply',
-    operator: 'delivering operator message', done: 'done' };
+  const phaseNames = { collect: 'reading starting reply', send: 'sending message', await: 'waiting for reply', done: 'done' };
   let phase = s.phase ? (phaseNames[s.phase] || s.phase) : '—';
-  if (s.phase === 'operator' && s.operator) {
-    phase += ' — ' + s.operator.targets.map((a) => {
-      const d = s.operator.deliveries[a];
-      const st = d.result ? 'replied' : d.op && d.op.generating ? 'generating…' : d.submitted ? 'waiting for reply' : 'sending';
-      return `${a}: ${st}`;
-    }).join(', ');
-  } else if (s.op && s.op.generating) phase += ' (generating…)';
+  if (s.op && s.op.generating) phase += ' (generating…)';
   else if (s.op && s.op.note) phase += ` (${s.op.note})`;
   $('stPhase').textContent = phase;
 
   $('stSpeaker').textContent = s.currentSpeaker ? `Agent ${s.currentSpeaker}` +
     (s.tabs && s.tabs[s.currentSpeaker] ? ` (tab ${s.tabs[s.currentSpeaker].tabId})` : '') : '—';
   $('stTurn').textContent = s.config ? `${s.turn || 0} / ${s.config.maxTurns > 0 ? s.config.maxTurns : '∞ (unlimited)'}` : '—';
-  $('opSend').disabled = !active || s.phase === 'operator';
+  $('opNext').disabled = $('opNow').disabled = !active;
+  const q = s.operatorNotes || { A: [], B: [] };
+  const queued = ['A', 'B'].filter((a) => q[a] && q[a].length).map((a) => `${a}: ${q[a].length}`);
+  const pendingNote = s.pending && s.pending.notes && s.pending.notes.length
+    ? (s.pending.kind === 'redo' ? `Redo request with note → Agent ${s.pending.to}` : `Note riding on turn ${s.pending.turn} → Agent ${s.pending.to}`) : '';
   $('opStatus').textContent = !active ? 'Available while the bridge is running or paused.'
-    : s.phase === 'operator' ? 'Waiting for the agents to answer the operator message…'
-    : s.lastOperatorMessage ? `Last operator message (${fmtTime(s.lastOperatorMessage.at)}): ${s.lastOperatorMessage.text.slice(0, 120)}` : '';
+    : [pendingNote, queued.length ? `Queued for next turn — ${queued.join(', ')}` : ''].filter(Boolean).join('\n') ||
+      (s.lastOperatorNote ? `Last note (${fmtTime(s.lastOperatorNote.at)}) delivered: ${s.lastOperatorNote.text.slice(0, 100)}` : '');
   $('stError').textContent = s.lastError ? `${s.lastError.message} [${s.lastError.code}]` : 'none';
 
   if (s.lastMessage) {
@@ -202,18 +199,18 @@ $('start').addEventListener('click', async () => {
   render();
 });
 $('pause').addEventListener('click', () => act('UI_PAUSE'));
-$('opSend').addEventListener('click', async () => {
+async function sendNote(mode) {
   const targets = [];
   if ($('opA').checked) targets.push('A');
   if ($('opB').checked) targets.push('B');
   const text = $('opText').value.trim();
-  if (!text) { showActionError('Type an operator message first.'); return; }
-  if (!targets.length) { showActionError('Choose at least one agent to send the operator message to.'); return; }
-  $('opSend').disabled = true;
-  const r = await act('UI_INTERRUPT', { text, targets, stopGeneration: $('opStop').checked, after: $('opAfter').value });
+  if (!text) { showActionError('Type a note first.'); return; }
+  if (!targets.length) { showActionError('Choose at least one agent for the note.'); return; }
+  const r = await act('UI_NOTE', { text, targets, mode });
   if (r && r.ok) $('opText').value = '';
-  render();
-});
+}
+$('opNext').addEventListener('click', () => sendNote('next'));
+$('opNow').addEventListener('click', () => sendNote('now'));
 $('resume').addEventListener('click', () => act('UI_RESUME'));
 $('stop').addEventListener('click', () => act('UI_STOP'));
 $('clearLog').addEventListener('click', () => act('UI_CLEAR_LOG'));

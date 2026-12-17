@@ -50,14 +50,16 @@ function page(agent, variant, finish) {
       if (process.env.RELOAD) { await pb.reload(); await pa.reload(); await ui.waitForTimeout(2000); }
       await ui.click('#resume');
     }
-    if (process.env.OPERATOR_AT && !global.opSent && (await ui.textContent('#stTurn')).startsWith(process.env.OPERATOR_AT)) {
-      global.opSent = true;
-      await ui.fill('#opText', 'Operator here: please keep answers short.');
-      if (process.env.OP_AFTER) await ui.selectOption('#opAfter', process.env.OP_AFTER);
-      await ui.click('#opSend');
-      console.log('operator message sent; action error:', JSON.stringify(await ui.textContent('#actionError')));
+    if (process.env.NOTE_AT && !global.noteSent) {
+      const turn = await ui.textContent('#stTurn'), phase = await ui.textContent('#stPhase');
+      const ready = turn.startsWith(process.env.NOTE_AT + ' ') && (process.env.NOTE_MODE !== 'now' || phase.includes('generating'));
+      if (ready) {
+        global.noteSent = true;
+        await ui.fill('#opText', 'Operator note: keep it short.');
+        await ui.click(process.env.NOTE_MODE === 'now' ? '#opNow' : '#opNext');
+        console.log(`note sent (${process.env.NOTE_MODE || 'next'}) at turn ${turn}, phase "${phase}"; error: ${JSON.stringify(await ui.textContent('#actionError'))}`);
+      }
     }
-    if (st === 'paused' && process.env.OP_AFTER === 'pause' && global.opSent && !global.resumed) { global.resumed = true; await ui.click('#resume'); continue; }
     if (st === 'stopped' || (st === 'paused' && !process.env.PAUSE_AT)) break;
   }
   console.log('STATUS:', await ui.textContent('#stStatus'), '| turn', await ui.textContent('#stTurn'), '| err', await ui.textContent('#stError'));
@@ -65,8 +67,8 @@ function page(agent, variant, finish) {
   const ua = await pa.evaluate(() => window.__userMessages), ub = await pb.evaluate(() => window.__userMessages);
   console.log('A received', ua.length, 'B received', ub.length);
   console.log('B first message:\n' + ub[0]);
-  const ids = [...ua, ...ub].map(m => (/id="((?:ab|om)-[a-z0-9]+)"/.exec(m) || [])[1]);
-  console.log('operator messages: A', ua.filter(m => m.includes('<OPERATOR_MESSAGE')).length, 'B', ub.filter(m => m.includes('<OPERATOR_MESSAGE')).length,
+  const ids = [...ua, ...ub].map(m => (/(?:id="|redo request )(ab-[a-z0-9]+)/.exec(m) || [])[1]);
+  console.log('messages with note: A', ua.filter(m => m.includes('<OPERATOR_MESSAGE')).length, 'B', ub.filter(m => m.includes('<OPERATOR_MESSAGE')).length,
     '| stop clicks A', await pa.evaluate(() => window.__stopped || 0), 'B', await pb.evaluate(() => window.__stopped || 0));
   console.log('unique nonces', new Set(ids).size, 'of', ids.length);
   await ctx.close();

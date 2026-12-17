@@ -79,24 +79,17 @@
   <div id="actionError" class="action-error" hidden></div>
 
   <section class="card operator">
-    <div class="op-header"><strong>Interrupt &amp; send operator message</strong></div>
-    <textarea id="opText" rows="3" placeholder="Message to the agents, e.g. &quot;Focus on costs from now on.&quot;"></textarea>
+    <div class="op-header"><strong>Operator note</strong> <span class="muted">— the agents keep answering each other; your note steers them</span></div>
+    <textarea id="opText" rows="3" placeholder="e.g. Focus on costs from now on, and keep replies under 150 words."></textarea>
     <div class="row">
-      <span class="muted">Send to</span>
+      <span class="muted">Give it to</span>
       <label class="check"><input id="opA" type="checkbox" checked> Agent A</label>
       <label class="check"><input id="opB" type="checkbox" checked> Agent B</label>
-      <label class="check" title="Click ChatGPT's Stop button if an agent is in the middle of a reply"><input id="opStop" type="checkbox" checked> Stop current replies</label>
     </div>
-    <div class="row">
-      <label for="opAfter">Afterwards</label>
-      <select id="opAfter">
-        <option value="auto">Continue: forward the current speaker's reply</option>
-        <option value="A">Continue: forward Agent A's reply to B</option>
-        <option value="B">Continue: forward Agent B's reply to A</option>
-        <option value="pause">Pause (RESUME forwards the latest reply)</option>
-      </select>
+    <div class="op-buttons">
+      <button id="opNext" class="primary" title="Attach the note to each agent's next incoming message. Nothing is interrupted.">Add to next turn</button>
+      <button id="opNow" title="Stop the agent that is writing and have it redo its reply to the other agent with this note.">Apply now</button>
     </div>
-    <button id="opSend" class="primary wide">Interrupt &amp; send</button>
     <div id="opStatus" class="muted op-status"></div>
   </section>
 

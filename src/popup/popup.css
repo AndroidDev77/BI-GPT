@@ -44,7 +44,7 @@ dd.err { color: var(--danger); }
 .operator textarea { margin-bottom: 4px; }
 .check { display: inline-flex; align-items: center; gap: 3px; color: var(--text) !important; }
 .muted { color: var(--muted); }
-button.wide { width: 100%; margin-top: 4px; }
+.op-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px; }
 .op-status { margin-top: 4px; white-space: pre-wrap; }
 .log-header { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
 .spacer { flex: 1; }

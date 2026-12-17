@@ -300,11 +300,19 @@
       return;
     }
 
-    // Operator interrupt: stop the reply in progress so the operator message can be sent right away.
+    // Idempotency: if this exact message (by nonce) is already in the conversation, never send it again.
+    if (Adapter.findUserMessageContaining(nonce)) {
+      await report({ type: 'CS_SEND_RESULT', opId: op.opId, status: 'already_present' }, 4);
+      if (op.cancelled) return;
+      await runAwait(op, { nonce, acceptManual: false, config });
+      return;
+    }
+    // "Apply now": stop the reply in progress so the operator note + redo request can be sent right away.
+    // (Runs only after the nonce check above, so a re-armed send never stops the redone reply itself.)
     if (msg.stopGeneration && Adapter.isGenerating()) {
       const stopButton = Adapter.findStopButton();
       if (stopButton) {
-        log('info', 'Stopping the current reply for the operator message');
+        log('info', 'Stopping the current reply for the operator note');
         stopButton.click();
         await waitFor(() => !Adapter.isGenerating(), 10000, 250);
         await sleep(800);
@@ -320,13 +328,6 @@
       if (op.cancelled) return;
     }
 
-    // Idempotency: if this exact message (by nonce) is already in the conversation, never send it again.
-    if (Adapter.findUserMessageContaining(nonce)) {
-      await report({ type: 'CS_SEND_RESULT', opId: op.opId, status: 'already_present' }, 4);
-      if (op.cancelled) return;
-      await runAwait(op, { nonce, acceptManual: false, config });
-      return;
-    }
     if (attempted) {
       // A submission may already have happened (e.g. the page reloaded mid-send) and we cannot see it: fail closed.
       await sendError(op, 'send_unconfirmed',

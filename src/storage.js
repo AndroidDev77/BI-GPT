@@ -57,6 +57,8 @@
       duplicateCount: 0,
       lastMessage: null,
       lastError: null,
+      operatorNotes: { A: [], B: [] }, // queued notes, attached to each agent's next incoming message
+      lastOperatorNote: null,
       timestamps: { startedAt: null, updatedAt: null, stoppedAt: null },
     };
   }
@@ -100,6 +102,8 @@
     const seen = stored.seenAssistantIds || {};
     s.seenAssistantIds = { A: Array.isArray(seen.A) ? seen.A : [], B: Array.isArray(seen.B) ? seen.B : [] };
     s.forwardedHashes = Array.isArray(stored.forwardedHashes) ? stored.forwardedHashes : [];
+    const notes = stored.operatorNotes || {};
+    s.operatorNotes = { A: Array.isArray(notes.A) ? notes.A : [], B: Array.isArray(notes.B) ? notes.B : [] };
     s.timestamps = Object.assign(defaultState().timestamps, stored.timestamps || {});
     return s;
   }
