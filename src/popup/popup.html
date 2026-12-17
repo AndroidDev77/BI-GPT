@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>ChatGPT Agent Bridge</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <h1>Agent Bridge</h1>
+    <span id="statusBadge" class="badge idle">idle</span>
+    <button id="openTab" class="icon" title="Open in a full tab (stays open)">⧉</button>
+  </header>
+
+  <section class="card">
+    <div class="row">
+      <label for="tabA">Agent A</label>
+      <select id="tabA"></select>
+    </div>
+    <div class="row">
+      <label for="tabB">Agent B</label>
+      <select id="tabB"></select>
+    </div>
+    <div class="row buttons-inline">
+      <button id="refreshTabs" class="small">Refresh tabs</button>
+      <button id="diagnose" class="small" title="Check that the extension can find ChatGPT's message box, buttons and messages">Diagnose</button>
+    </div>
+  </section>
+
+  <section class="card settings">
+    <div class="row">
+      <label for="maxTurns">Maximum turns</label>
+      <input id="maxTurns" type="number" min="1" max="10000" step="1">
+    </div>
+    <div class="row">
+      <label for="delayMs">Delay after response completion (ms)</label>
+      <input id="delayMs" type="number" min="0" max="600000" step="100">
+    </div>
+    <div class="row">
+      <label for="stopPhrase">Stop phrase</label>
+      <input id="stopPhrase" type="text">
+    </div>
+    <details>
+      <summary>Advanced</summary>
+      <div class="row">
+        <label for="startFrom">Start by forwarding</label>
+        <select id="startFrom">
+          <option value="A">Agent A's latest reply → B</option>
+          <option value="B">Agent B's latest reply → A</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="stabilizationMs">Stabilization delay (ms)</label>
+        <input id="stabilizationMs" type="number" min="300" max="60000" step="100">
+      </div>
+      <div class="row">
+        <label for="responseTimeoutSec">No-progress timeout (s)</label>
+        <input id="responseTimeoutSec" type="number" min="15" max="3600" step="5">
+      </div>
+      <div class="row">
+        <label for="autoRetryOnError">Click "Retry" on ChatGPT errors</label>
+        <input id="autoRetryOnError" type="checkbox">
+      </div>
+      <div class="row">
+        <label for="autoContinue">Click "Continue generating"</label>
+        <input id="autoContinue" type="checkbox">
+      </div>
+      <label for="preamble" class="block">Instruction placed before each forwarded message</label>
+      <textarea id="preamble" rows="3"></textarea>
+    </details>
+  </section>
+
+  <section class="controls">
+    <button id="start" class="primary">START</button>
+    <button id="pause">PAUSE</button>
+    <button id="resume">RESUME</button>
+    <button id="stop" class="danger">STOP</button>
+  </section>
+  <div id="actionError" class="action-error" hidden></div>
+
+  <section class="card status">
+    <dl>
+      <dt>Status</dt><dd id="stStatus">—</dd>
+      <dt>Phase</dt><dd id="stPhase">—</dd>
+      <dt>Current speaker</dt><dd id="stSpeaker">—</dd>
+      <dt>Turn</dt><dd id="stTurn">—</dd>
+      <dt>Errors</dt><dd id="stError" class="err">none</dd>
+    </dl>
+    <div class="last-label">Last message <span id="stLastMeta"></span></div>
+    <pre id="stLast" class="last-message">—</pre>
+  </section>
+
+  <section class="card log-card">
+    <div class="log-header">
+      <strong>Debug log</strong>
+      <span class="spacer"></span>
+      <button id="copyLog" class="small">Copy</button>
+      <button id="clearLog" class="small">Clear log</button>
+      <button id="clearHistory" class="small" title="Forget which messages were already forwarded">Clear history</button>
+    </div>
+    <div id="log" class="log"></div>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>
