@@ -10,7 +10,7 @@
 const AGENT = 'MOCK_AGENT', VARIANT = 'MOCK_VARIANT', FINISH_AT = MOCK_FINISH;
 const thread = document.getElementById('thread'), btn = document.getElementById('btn');
 const comp = document.querySelector('[data-composer-input] [contenteditable], [data-composer-input] textarea');
-let n = 0, busy = false;
+let n = 0, busy = false, stopStream = null;
 window.__userMessages = [];
 const getText = () => comp.tagName === 'TEXTAREA' ? comp.value : comp.innerText;
 const setText = (t) => { if (comp.tagName === 'TEXTAREA') comp.value = t; else comp.innerHTML = '<p><br></p>'; };
@@ -48,21 +48,30 @@ function submit() {
   window.__userMessages.push(t);
   const u = addMsg('user', ''); u.textContent = t; setText(''); busy = true; n++;
   btn.disabled = false; btn.setAttribute('aria-label', VARIANT === 'new' ? 'Start Voice' : 'Stop streaming');
-  const reply = (n >= FINISH_AT ? 'All done here. <FINISHED>' : `Reply ${n} from ${AGENT}. I read ${t.length} chars.\n\nPoint one\n\n- item **bold**\n- item two`);
+  const sawNote = t.includes('<OPERATOR_MESSAGE');
+  const isRedo = t.includes('[redo request');
+  const tag = isRedo ? ' [redo with note]' : sawNote ? ' [saw note]' : '';
+  const reply = (n >= FINISH_AT ? 'All done here. <FINISHED>' : `Reply ${n} from ${AGENT}${tag}. I read ${t.length} chars.\n\nPoint one\n\n- item **bold**\n- item two`);
   setTimeout(() => {
     let md;
     if (VARIANT === 'new') md = addMsg('assistant', '');
     else { const a = addMsg('assistant', '<div class="markdown result-streaming"></div>'); md = a.querySelector('.markdown'); }
     let i = 0;
     const words = reply.split(/(\s+)/);
-    const iv = setInterval(() => {
+    let iv;
+    const finishStream = () => { clearInterval(iv); md.classList.remove('result-streaming'); if (curTurn) curTurn.querySelector('[data-talvt-turn-state]').setAttribute('data-talvt-turn-state','complete'); busy = false; stopStream = null; btn.setAttribute('aria-label','Send'); refresh(); };
+    stopStream = finishStream;
+    iv = setInterval(() => {
       i += 2; const part = words.slice(0, i).join('');
       md.innerHTML = part.split('\n\n').map(p => p.startsWith('- ') ? '<ul>' + p.split('\n').map(l => '<li>' + l.slice(2).replace(/\*\*(.*?)\*\*/g,'<strong>$1</strong>') + '</li>').join('') + '</ul>' : '<p>' + p.replace(/</g,'&lt;') + '</p>').join('');
       if (i >= words.length) { clearInterval(iv); md.classList.remove('result-streaming'); if (curTurn) curTurn.querySelector('[data-talvt-turn-state]').setAttribute('data-talvt-turn-state','complete'); busy = false; btn.setAttribute('aria-label','Send'); refresh(); }
     }, +(window.__speed||150));
   }, 300);
 }
-btn.addEventListener('click', () => { if (/^Send/.test(btn.getAttribute('aria-label'))) submit(); });
+btn.addEventListener('click', () => {
+  if (/^Send/.test(btn.getAttribute('aria-label'))) submit();
+  else if (/^Stop/.test(btn.getAttribute('aria-label')) && stopStream) { window.__stopped = (window.__stopped || 0) + 1; stopStream(); }
+});
 comp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } });
 // Seed: an opening exchange so Agent A has a reply to forward
 addMsg('user', '').textContent = 'You are ' + AGENT + '. Discuss widgets.';

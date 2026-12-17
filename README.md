@@ -64,6 +64,21 @@ This is a message from the other agent. Respond directly to the content inside A
 </AGENT_MESSAGE>
 ```
 
+### Operator notes (steering the agents mid-conversation)
+
+Type a note in the **Operator note** box, choose which agents get it, then pick a mode. In both
+modes the agents keep answering **each other**; nobody is asked to reply to you.
+
+* **Add to next turn** (default): the note is attached above the next message each chosen agent
+  receives from the other agent, as an `<OPERATOR_MESSAGE>` block. Nothing is interrupted. If a
+  message to that agent has not been typed in yet, the note is folded into it right away.
+* **Apply now**: the agent that is currently writing is stopped (ChatGPT's Stop button). It gets the
+  note and is asked to redo its reply to the other agent. That redone reply is then forwarded as
+  usual, with the note attached for the other agent too. If nobody is writing at that moment, the
+  note is simply attached to the next message.
+
+Notes don't count as turns, and the redo request uses the same duplicate protection as every other message.
+
 `id` is a random per-message nonce. The extension uses it to recognise its own message in the
 conversation, which is how it guarantees a message is never submitted twice (see below).
 

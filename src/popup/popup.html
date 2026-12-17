@@ -78,6 +78,21 @@
   </section>
   <div id="actionError" class="action-error" hidden></div>
 
+  <section class="card operator">
+    <div class="op-header"><strong>Operator note</strong> <span class="muted">— the agents keep answering each other; your note steers them</span></div>
+    <textarea id="opText" rows="3" placeholder="e.g. Focus on costs from now on, and keep replies under 150 words."></textarea>
+    <div class="row">
+      <span class="muted">Give it to</span>
+      <label class="check"><input id="opA" type="checkbox" checked> Agent A</label>
+      <label class="check"><input id="opB" type="checkbox" checked> Agent B</label>
+    </div>
+    <div class="op-buttons">
+      <button id="opNext" class="primary" title="Attach the note to each agent's next incoming message. Nothing is interrupted.">Add to next turn</button>
+      <button id="opNow" title="Stop the agent that is writing and have it redo its reply to the other agent with this note.">Apply now</button>
+    </div>
+    <div id="opStatus" class="muted op-status"></div>
+  </section>
+
   <section class="card status">
     <dl>
       <dt>Status</dt><dd id="stStatus">—</dd>

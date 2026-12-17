@@ -93,6 +93,11 @@ async function handleMessage(msg, sender) {
     switch (msg.type) {
       case 'UI_START': return handleUiStart(msg);
       case 'UI_RESUME': return handleUiResume();
+      case 'UI_NOTE':
+        return Bridge.dispatch({
+          type: 'UI_NOTE', text: String(msg.text || '').slice(0, 20000),
+          targets: Array.isArray(msg.targets) ? msg.targets : [], mode: msg.mode === 'now' ? 'now' : 'next',
+        });
       case 'UI_PAUSE':
       case 'UI_STOP':
       case 'UI_CLEAR_HISTORY':

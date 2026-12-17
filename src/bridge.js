@@ -64,13 +64,49 @@
     if (arr.length > cap) arr.splice(0, arr.length - cap);
   }
 
-  function buildEnvelope(state, from, turn, nonce, text) {
-    const pre = String(state.config.preamble || '').trim();
-    const body =
+  const NOTE_INSTRUCTION =
+    'It also contains a note from the human operator inside OPERATOR_MESSAGE. Follow the note, ' +
+    'but do not reply to the operator: reply to the other agent.';
+
+  const REDO_INSTRUCTION =
+    'This is a note from the human operator who is supervising your conversation with the other agent. ' +
+    'Your previous reply was interrupted. Do not reply to the operator. Write your reply to the other ' +
+    "agent's last AGENT_MESSAGE again, taking the note into account. Your reply will be sent to the other agent.";
+
+  function noteBlocks(notes) {
+    return (notes || []).map((n) => `<OPERATOR_MESSAGE id="${n.id}">\n${n.text}\n</OPERATOR_MESSAGE>`).join('\n\n');
+  }
+
+  function buildEnvelope(state, from, turn, nonce, text, notes) {
+    const parts = [String(state.config.preamble || '').trim()];
+    if (notes && notes.length) {
+      parts[0] = (parts[0] ? parts[0] + ' ' : '') + NOTE_INSTRUCTION;
+      parts.push(noteBlocks(notes));
+    }
+    parts.push(
       `<AGENT_MESSAGE sender="${label(from)}" turn="${turn}" id="${nonce}">\n` +
       `${text}\n` +
-      `</AGENT_MESSAGE>`;
-    return pre ? pre + '\n\n' + body : body;
+      `</AGENT_MESSAGE>`);
+    return parts.filter(Boolean).join('\n\n');
+  }
+
+  /** "Apply now" message: the operator note(s) plus a request to redo the reply to the other agent. */
+  function buildRedoEnvelope(nonce, notes) {
+    return `${REDO_INSTRUCTION}\n\n${noteBlocks(notes)}\n\n[redo request ${nonce}]`;
+  }
+
+  /** Re-render the pending relay message (after notes were folded into it). */
+  function rebuildPending(state) {
+    const p = state.pending;
+    p.envelope = p.kind === 'redo'
+      ? buildRedoEnvelope(p.id, p.notes)
+      : buildEnvelope(state, p.from, p.turn, p.id, p.text, p.notes);
+  }
+
+  function takeQueuedNotes(state, agent) {
+    const q = state.operatorNotes[agent] || [];
+    state.operatorNotes[agent] = [];
+    return q;
   }
 
   /** The subset of configuration the content script needs. */
@@ -125,7 +161,7 @@
       state.op = Object.assign(base, { kind: 'send', agent: p.to });
       cmd(state, ctx, p.to, {
         type: 'AB_SEND', opId: id, agent: p.to, nonce: p.id, text: p.envelope,
-        attempted: !!p.submitAttempted, config: cc,
+        attempted: !!p.submitAttempted, stopGeneration: !!p.stopGeneration, config: cc,
       });
     } else if (state.phase === 'await') {
       const p = state.pending;
@@ -134,7 +170,9 @@
         type: 'AB_AWAIT', opId: id, agent: p.to, nonce: p.id,
         acceptManual: !!o.acceptManual, config: cc,
       });
-      log(ctx, 'info', `Watching ${label(p.to)} for its reply to turn ${p.turn}`);
+      log(ctx, 'info', p.kind === 'redo'
+        ? `Watching ${label(p.to)} for its redone reply`
+        : `Watching ${label(p.to)} for its reply to turn ${p.turn}`);
     } else {
       state.op = null;
     }
@@ -145,6 +183,7 @@
     state.phase = 'done';
     state.stopReason = reason;
     state.op = null;
+    state.operatorNotes = { A: [], B: [] };
     state.timestamps.stoppedAt = Date.now();
     if (error) state.lastError = { code: error.code || 'error', message: error.message || reason, at: Date.now() };
     cancelBoth(state, ctx);
@@ -236,6 +275,54 @@
       armCurrentOp(state, ctx, opts);
     },
 
+    UI_NOTE(state, ev, ctx) {
+      if (state.status !== 'running' && state.status !== 'paused') {
+        ctx.reply = { ok: false, error: 'Start the bridge first.' };
+        return;
+      }
+      const text = String(ev.text || '').trim();
+      const targets = ['A', 'B'].filter((a) => (ev.targets || []).includes(a));
+      if (!text) { ctx.reply = { ok: false, error: 'Type a note first.' }; return; }
+      if (!targets.length) { ctx.reply = { ok: false, error: 'Choose at least one agent.' }; return; }
+      const now = ev.mode === 'now';
+      const note = { id: H.randomId('note'), text, at: Date.now() };
+      for (const a of targets) state.operatorNotes[a].push(note);
+      state.lastOperatorNote = { text: text.slice(0, 2000), targets, mode: now ? 'now' : 'next', at: Date.now() };
+      log(ctx, 'info', `Operator note for ${targets.map(label).join(' and ')} (${now ? 'apply now' : 'next turn'}): "${snippet(text)}"`);
+
+      const p = state.pending;
+      const unsent = state.phase === 'send' && p && !p.submitAttempted;
+      // Who is currently writing a reply (or about to, because its message was already submitted)?
+      const writer = p && (state.phase === 'await' || (state.phase === 'send' && p.submitAttempted)) ? p.to : null;
+
+      if (unsent && targets.includes(p.to)) {
+        // The next message to this agent has not been typed in yet: fold the note into it right away.
+        p.notes = (p.notes || []).concat(takeQueuedNotes(state, p.to));
+        rebuildPending(state);
+        log(ctx, 'info', `Note added to the message about to be sent to ${label(p.to)}`);
+        if (state.status === 'running') { cancelBoth(state, ctx); armCurrentOp(state, ctx); }
+        return;
+      }
+      if (now && writer && targets.includes(writer)) {
+        // Stop the writer and ask it to redo its reply to the other agent with the note.
+        const nonce = H.randomId('ab');
+        state.pending = {
+          id: nonce, kind: 'redo', from: 'operator', to: writer, turn: state.turn, hash: null, text: null,
+          notes: takeQueuedNotes(state, writer), stopGeneration: true,
+          submitAttempted: false, submitted: false, createdAt: Date.now(),
+        };
+        rebuildPending(state);
+        state.phase = 'send';
+        state.currentSpeaker = writer;
+        log(ctx, 'info', `Stopping ${label(writer)} and asking it to redo its reply with the note`);
+        if (state.status === 'running') { cancelBoth(state, ctx); armCurrentOp(state, ctx); }
+        else log(ctx, 'info', 'The bridge is paused: this happens when you press RESUME');
+        return;
+      }
+      const waitingFor = targets.map((a) => `${label(a)} gets it with its next incoming message`).join('; ');
+      log(ctx, 'info', `Note queued: ${waitingFor}`);
+    },
+
     UI_STOP(state, ev, ctx) {
       if (state.status !== 'running' && state.status !== 'paused') {
         ctx.reply = { ok: false, error: 'The bridge is not active.' };
@@ -315,12 +402,14 @@
       const p = state.pending;
       p.submitAttempted = true;
       p.submitAttemptedAt = Date.now();
-      pushCapped(state.forwardedHashes, [p.hash], MAX_HASHES);
+      if (p.hash) pushCapped(state.forwardedHashes, [p.hash], MAX_HASHES);
       if (p.from === 'A') state.lastMessageHashFromA = p.hash;
-      else state.lastMessageHashFromB = p.hash;
+      else if (p.from === 'B') state.lastMessageHashFromB = p.hash;
       op.lastProgressAt = Date.now();
       ctx.reply = { ok: true, proceed: true };
-      log(ctx, 'info', `Submitting turn ${p.turn} to ${label(p.to)}`);
+      log(ctx, 'info', p.kind === 'redo'
+        ? `Submitting operator note + redo request to ${label(p.to)}`
+        : `Submitting turn ${p.turn} to ${label(p.to)}${p.notes && p.notes.length ? ' (with operator note)' : ''}`);
     },
 
     CS_SEND_RESULT(state, ev, ctx) {
@@ -330,7 +419,7 @@
       p.submitted = true;
       p.submittedAt = Date.now();
       if (ev.status === 'already_present') {
-        pushCapped(state.forwardedHashes, [p.hash], MAX_HASHES);
+        if (p.hash) pushCapped(state.forwardedHashes, [p.hash], MAX_HASHES);
         log(ctx, 'warn', `Turn ${p.turn} was already present in ${label(p.to)}'s conversation — not sent again`);
       } else {
         log(ctx, 'info', `Message submitted to ${label(p.to)} (via ${ev.method || 'send button'})`);
@@ -420,11 +509,13 @@
       const to = other(agent);
       const turn = state.turn + 1;
       const nonce = H.randomId('ab');
+      const notes = takeQueuedNotes(state, to);
       state.pending = {
-        id: nonce, from: agent, to, turn, hash, text,
-        envelope: buildEnvelope(state, agent, turn, nonce, text),
+        id: nonce, kind: 'relay', from: agent, to, turn, hash, text, notes,
+        envelope: buildEnvelope(state, agent, turn, nonce, text, notes),
         submitAttempted: false, submitted: false, createdAt: Date.now(),
       };
+      if (notes.length) log(ctx, 'info', `Operator note attached to turn ${turn} for ${label(to)}`);
       state.turn = turn;
       state.phase = 'send';
       state.currentSpeaker = to;
