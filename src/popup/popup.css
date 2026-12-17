@@ -27,7 +27,7 @@ button.icon { padding: 2px 8px; }
 button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
 button.danger { background: var(--danger); color: #fff; border-color: var(--danger); }
 .buttons-inline { justify-content: flex-start; }
-.controls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 8px; }
+.controls { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 8px; }
 .controls button { font-weight: 600; }
 .action-error { color: var(--danger); margin: -2px 0 8px; white-space: pre-wrap; }
 .badge { padding: 2px 8px; border-radius: 10px; font-size: 11px; text-transform: uppercase; font-weight: 600; background: var(--border); }

@@ -12,6 +12,9 @@ const CHATGPT_URLS = ['https://chatgpt.com/*', 'https://chat.openai.com/*'];
 const DEFAULT_UI = {
   maxTurns: 20, delayMs: 1500, stopPhrase: '<FINISHED>', startFrom: 'A', stabilizationMs: 2000,
   responseTimeoutSec: 180, autoRetryOnError: true, autoContinue: true,
+  nudgeAfterSec: 60, maxNudges: 2,
+  nudgeText: 'Your last reply did not come through to the other agent. Please write your reply to the other ' +
+    "agent's last AGENT_MESSAGE again now, as plain text in this chat. It will be forwarded to the other agent.",
   preamble: 'This is a message from the other agent. Respond directly to the content inside AGENT_MESSAGE. ' +
     'Do not address the human operator unless necessary.',
   tabA: null, tabB: null,
@@ -47,6 +50,9 @@ function readForm() {
     startFrom: $('startFrom').value,
     stabilizationMs: Number($('stabilizationMs').value),
     responseTimeoutSec: Number($('responseTimeoutSec').value),
+    nudgeAfterSec: $('nudgeAfterSec').value.trim() === '' ? DEFAULT_UI.nudgeAfterSec : Number($('nudgeAfterSec').value),
+    maxNudges: $('maxNudges').value.trim() === '' ? DEFAULT_UI.maxNudges : Number($('maxNudges').value),
+    nudgeText: $('nudgeText').value,
     autoRetryOnError: $('autoRetryOnError').checked,
     autoContinue: $('autoContinue').checked,
     preamble: $('preamble').value,
@@ -62,6 +68,9 @@ function writeForm(cfg) {
   $('startFrom').value = cfg.startFrom;
   $('stabilizationMs').value = cfg.stabilizationMs;
   $('responseTimeoutSec').value = cfg.responseTimeoutSec;
+  $('nudgeAfterSec').value = cfg.nudgeAfterSec;
+  $('maxNudges').value = cfg.maxNudges;
+  $('nudgeText').value = cfg.nudgeText;
   $('autoRetryOnError').checked = !!cfg.autoRetryOnError;
   $('autoContinue').checked = !!cfg.autoContinue;
   $('preamble').value = cfg.preamble;
@@ -72,6 +81,7 @@ function bridgeConfigFromForm(f) {
     maxTurns: f.maxTurns, delayMs: f.delayMs, stopPhrase: f.stopPhrase, startFrom: f.startFrom,
     stabilizationMs: f.stabilizationMs, responseTimeoutMs: f.responseTimeoutSec * 1000,
     autoRetryOnError: f.autoRetryOnError, autoContinue: f.autoContinue, preamble: f.preamble,
+    nudgeAfterMs: f.nudgeAfterSec * 1000, maxNudges: f.maxNudges, nudgeText: f.nudgeText,
   };
 }
 
@@ -126,6 +136,8 @@ function render() {
   $('pause').disabled = status !== 'running';
   $('resume').disabled = status !== 'paused';
   $('stop').disabled = !active;
+  const waiting = s.pending && (s.phase === 'await' || (s.phase === 'send' && s.pending.submitAttempted));
+  $('nudge').disabled = !active || !waiting;
   $('clearHistory').disabled = active;
   for (const el of document.querySelectorAll('.settings input, .settings select, .settings textarea, #tabA, #tabB')) {
     el.disabled = active;
@@ -212,6 +224,7 @@ async function sendNote(mode) {
 $('opNext').addEventListener('click', () => sendNote('next'));
 $('opNow').addEventListener('click', () => sendNote('now'));
 $('resume').addEventListener('click', () => act('UI_RESUME'));
+$('nudge').addEventListener('click', () => act('UI_NUDGE'));
 $('stop').addEventListener('click', () => act('UI_STOP'));
 $('clearLog').addEventListener('click', () => act('UI_CLEAR_LOG'));
 $('clearHistory').addEventListener('click', () => {

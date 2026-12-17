@@ -46,7 +46,7 @@ come from another AI agent. Reply to it directly. When the task is complete, end
 3. Optional: press **Diagnose**. The debug log then shows, for each tab, whether the message box,
    Send/Stop buttons, messages and latest reply were found. Use this first if something doesn't work.
 4. Set **Maximum turns** (**0 = unlimited**: runs until the stop phrase, STOP, a duplicate, a timeout or an error), **Delay after response completion (ms)** and **Stop phrase** (default `<FINISHED>`).
-   *Advanced* has: start direction (A→B or B→A), stabilization delay, no-progress timeout,
+   *Advanced* has: start direction (A→B or B→A), stabilization delay, no-progress timeout, nudge settings,
    auto-Retry, auto-"Continue generating", and the instruction placed before every forwarded message.
 5. Press **START**.
 
@@ -78,6 +78,22 @@ modes the agents keep answering **each other**; nobody is asked to reply to you.
   note is simply attached to the next message.
 
 Notes don't count as turns, and the redo request uses the same duplicate protection as every other message.
+
+### Nudging a stalled agent
+
+Sometimes ChatGPT finishes a "reply" with no text the bridge can forward: it stops generating and shows
+nothing, or only a tool result or file. The bridge then waits for a reply that never comes.
+
+- **Automatic nudge:** if the agent you are waiting on makes no progress for *Nudge a stalled agent after*
+  (default 60 s; checked every 30 s), the bridge sends that agent the **nudge message**. The default asks it to write its
+  reply to the other agent's last message again, as plain text. The reply to the nudge is forwarded to the other agent as usual.
+  Up to *Nudges per turn* (default 2) are sent. After that, once the no-progress timeout passes, the bridge
+  **pauses** (it no longer stops), so you can look at the tab.
+- **NUDGE button:** sends the nudge message right away to the agent the bridge is waiting on. If the bridge
+  is paused, NUDGE also resumes it.
+- If the agent is still showing "generating" while stalled, it is stopped first.
+- A late reply to the original message is ignored. Only the reply after the nudge is forwarded.
+- Nudges don't count as turns. Queued operator notes ride along with the nudge.
 
 `id` is a random per-message nonce. The extension uses it to recognise its own message in the
 conversation, which is how it guarantees a message is never submitted twice (see below).
@@ -180,7 +196,9 @@ Fixed sleeps are never the primary signal; the delays only add margin after the 
 | ChatGPT rate limit / logged out / conversation missing | stopped |
 | Transient ChatGPT error (after auto-Retry attempts) | paused |
 | Duplicate reply | stopped |
-| No progress for *No-progress timeout* (default 180 s), or one reply longer than 30 min | stopped |
+| No progress from the agent being waited on for *Nudge after* (default 60 s) | nudged (up to *Nudges per turn*) |
+| Still no progress for *No-progress timeout* (default 180 s) after the nudges | paused; NUDGE or RESUME |
+| One reply longer than 30 min, or the starting reply never completes | stopped |
 | Message can't be delivered within 90 s | paused |
 | Manual message typed into a bridged conversation | paused; RESUME forwards the latest reply |
 | Tab navigated to another conversation | paused |

@@ -16,7 +16,8 @@ function page(agent, variant, finish) {
     ? (variant === 'new' ? '<div contenteditable="true" role="textbox" class="ProseMirror" aria-label="Work with ChatGPT"><p><br></p></div>' : '<div id="prompt-textarea" class="ProseMirror" contenteditable="true"><p><br></p></div>')
     : '<textarea aria-label="Ask ChatGPT" rows="1"></textarea>';
   return tpl.replace('(window.__speed||150)', process.env.SPEED || '150').replace('COMPOSER', comp).replace('MOCK_TITLE', 'Mock ' + agent).replace('MOCK_AGENT', agent)
-    .replace('MOCK_VARIANT', variant).replace('MOCK_FINISH', String(finish));
+    .replace('MOCK_VARIANT', variant).replace('MOCK_FINISH', String(finish))
+    .replace('MOCK_STALL', (agent === 'AgentB' && process.env.STALL_B) || '-1');
 }
 (async () => {
   const ctx = await chromium.launchPersistentContext(fs.mkdtempSync(path.join(require('os').tmpdir(), 'agent-bridge-')), {
@@ -38,7 +39,7 @@ function page(agent, variant, finish) {
   console.log('tabs:', opts);
   const a = opts.find(o => o[1].includes('Mock AgentA'))[0], b = opts.find(o => o[1].includes('Mock AgentB'))[0];
   await ui.selectOption('#tabA', a); await ui.selectOption('#tabB', b);
-  await ui.fill('#maxTurns', process.env.MAXTURNS || '10'); await ui.fill('#delayMs', '200'); await ui.click('details summary'); await ui.fill('#stabilizationMs', '600'); await ui.selectOption('#tabA', a); await ui.selectOption('#tabB', b);
+  await ui.fill('#maxTurns', process.env.MAXTURNS || '10'); await ui.fill('#delayMs', '200'); await ui.click('details summary'); await ui.fill('#stabilizationMs', '600'); if (process.env.NUDGE_SEC) await ui.fill('#nudgeAfterSec', process.env.NUDGE_SEC); if (process.env.TIMEOUT_SEC) await ui.fill('#responseTimeoutSec', process.env.TIMEOUT_SEC); await ui.selectOption('#tabA', a); await ui.selectOption('#tabB', b);
   if (process.env.DIAG) { await ui.click('#diagnose'); await ui.waitForTimeout(1500); }
   await ui.click('#start');
   const t0 = Date.now();
@@ -59,6 +60,9 @@ function page(agent, variant, finish) {
         await ui.click(process.env.NOTE_MODE === 'now' ? '#opNow' : '#opNext');
         console.log(`note sent (${process.env.NOTE_MODE || 'next'}) at turn ${turn}, phase "${phase}"; error: ${JSON.stringify(await ui.textContent('#actionError'))}`);
       }
+    }
+    if (st === 'paused' && process.env.NUDGE_CLICK && !global.nudged) {
+      global.nudged = true; await ui.click('#nudge'); console.log('clicked NUDGE while paused; error: ' + JSON.stringify(await ui.textContent('#actionError'))); continue;
     }
     if (st === 'stopped' || (st === 'paused' && !process.env.PAUSE_AT)) break;
   }
