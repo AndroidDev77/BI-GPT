@@ -40,7 +40,8 @@ function showActionError(text) {
 
 function readForm() {
   return {
-    maxTurns: Number($('maxTurns').value),
+    // An empty box falls back to the default limit; only an explicit 0 means unlimited.
+    maxTurns: $('maxTurns').value.trim() === '' ? DEFAULT_UI.maxTurns : Number($('maxTurns').value),
     delayMs: Number($('delayMs').value),
     stopPhrase: $('stopPhrase').value,
     startFrom: $('startFrom').value,
@@ -142,7 +143,7 @@ function render() {
 
   $('stSpeaker').textContent = s.currentSpeaker ? `Agent ${s.currentSpeaker}` +
     (s.tabs && s.tabs[s.currentSpeaker] ? ` (tab ${s.tabs[s.currentSpeaker].tabId})` : '') : '—';
-  $('stTurn').textContent = s.config ? `${s.turn || 0} / ${s.config.maxTurns}` : '—';
+  $('stTurn').textContent = s.config ? `${s.turn || 0} / ${s.config.maxTurns > 0 ? s.config.maxTurns : '∞ (unlimited)'}` : '—';
   $('stError').textContent = s.lastError ? `${s.lastError.message} [${s.lastError.code}]` : 'none';
 
   if (s.lastMessage) {

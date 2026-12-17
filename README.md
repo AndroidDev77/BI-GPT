@@ -45,7 +45,7 @@ come from another AI agent. Reply to it directly. When the task is complete, end
 2. Choose **Agent A** and **Agent B** from the drop-downs (use *Refresh tabs* if a tab is missing).
 3. Optional: press **Diagnose**. The debug log then shows, for each tab, whether the message box,
    Send/Stop buttons, messages and latest reply were found. Use this first if something doesn't work.
-4. Set **Maximum turns**, **Delay after response completion (ms)** and **Stop phrase** (default `<FINISHED>`).
+4. Set **Maximum turns** (**0 = unlimited**: runs until the stop phrase, STOP, a duplicate, a timeout or an error), **Delay after response completion (ms)** and **Stop phrase** (default `<FINISHED>`).
    *Advanced* has: start direction (A→B or B→A), stabilization delay, no-progress timeout,
    auto-Retry, auto-"Continue generating", and the instruction placed before every forwarded message.
 5. Press **START**.
@@ -159,7 +159,7 @@ Fixed sleeps are never the primary signal; the delays only add margin after the 
 | Condition | Result |
 |-----------|--------|
 | Either agent outputs the stop phrase | stopped |
-| Maximum turns forwarded and the last reply received | stopped |
+| Maximum turns forwarded and the last reply received (never, if max turns is 0) | stopped |
 | STOP pressed | stopped |
 | Either tab closed | stopped |
 | ChatGPT rate limit / logged out / conversation missing | stopped |

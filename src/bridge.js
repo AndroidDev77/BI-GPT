@@ -28,6 +28,7 @@
   const MAX_IDS = 500;
   const LAST_MESSAGE_PREVIEW = 4000;
 
+  const turnLimit = (c) => (c.maxTurns > 0 ? String(c.maxTurns) : '∞');
   const other = (agent) => (agent === 'A' ? 'B' : 'A');
   const label = (agent) => 'Agent ' + agent;
 
@@ -195,7 +196,7 @@
       state.timestamps.startedAt = Date.now();
       log(ctx, 'info',
         `Bridge started. Agent A = tab ${state.tabs.A.tabId}, Agent B = tab ${state.tabs.B.tabId}, ` +
-        `max turns ${state.config.maxTurns}, starting from ${label(state.config.startFrom)}`);
+        `max turns ${state.config.maxTurns > 0 ? state.config.maxTurns : 'unlimited'}, starting from ${label(state.config.startFrom)}`);
       ctx.effects.push({ kind: 'alarm', on: true });
       armCurrentOp(state, ctx);
     },
@@ -397,7 +398,7 @@
         stop(state, ctx, `${label(agent)} output the stop phrase ${stopPhrase}`);
         return;
       }
-      if (op.kind === 'await' && state.turn >= state.config.maxTurns) {
+      if (op.kind === 'await' && state.config.maxTurns > 0 && state.turn >= state.config.maxTurns) {
         stop(state, ctx, `Maximum turns reached (${state.config.maxTurns})`);
         return;
       }
@@ -427,7 +428,7 @@
       state.turn = turn;
       state.phase = 'send';
       state.currentSpeaker = to;
-      log(ctx, 'info', `Forwarding ${agent} → ${to} (turn ${turn}/${state.config.maxTurns})`);
+      log(ctx, 'info', `Forwarding ${agent} → ${to} (turn ${turn}/${turnLimit(state.config)})`);
       armCurrentOp(state, ctx);
     },
 

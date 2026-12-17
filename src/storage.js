@@ -17,7 +17,7 @@
     'Do not address the human operator unless necessary.';
 
   const DEFAULT_CONFIG = Object.freeze({
-    maxTurns: 20,               // number of messages the bridge forwards before stopping
+    maxTurns: 20,               // number of messages the bridge forwards before stopping (0 = unlimited)
     delayMs: 1500,              // extra wait after a response is complete and stable
     stopPhrase: '<FINISHED>',
     stabilizationMs: 2000,      // response text + "generating" indicator must be quiet this long
@@ -70,7 +70,7 @@
   function sanitizeConfig(input) {
     const c = Object.assign({}, DEFAULT_CONFIG, input || {});
     return {
-      maxTurns: clampInt(c.maxTurns, 1, 10000, DEFAULT_CONFIG.maxTurns),
+      maxTurns: clampInt(c.maxTurns, 0, 1000000, DEFAULT_CONFIG.maxTurns),
       delayMs: clampInt(c.delayMs, 0, 600000, DEFAULT_CONFIG.delayMs),
       stopPhrase: String(c.stopPhrase == null ? '' : c.stopPhrase).slice(0, 200),
       stabilizationMs: clampInt(c.stabilizationMs, 300, 60000, DEFAULT_CONFIG.stabilizationMs),
